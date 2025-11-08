@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>심심풀이소 원카드</title>
+    <!-- Tailwind CSS CDN for general page styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    <!-- p5.js CDN for game canvas -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.3/p5.js"></script>
+    <style>
+        /* 폰트 설정 및 기본 스타일 */
+        body {
+            font-family: 'Jua', sans-serif;
+            background-color: #0b1f3d; /* 짙은 네이비 배경 */
+            color: #ffffff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            background-color: #1a437a; /* 게임 컨테이너 배경 */
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            padding: 20px;
+            max-width: 1200px;
+            width: 95%;
+        }
+        canvas {
+            display: block;
+            border-radius: 8px;
+            margin: 0 auto;
+            border: 4px solid #f9f9f9;
+        }
+        h1 {
+            color: #ffcc00;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);
+        }
+        /* p5.js Canvas를 위한 스타일 */
+        #game-canvas {
+            max-width: 100%;
+            height: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="text-4xl text-center font-bold mb-4">🚗 심심풀이소 원카드 🃏</h1>
+        <div id="game-canvas" class="mb-4">
+            <!-- p5.js 캔버스가 여기에 삽입됩니다 -->
+        </div>
+
+        <div id="game-info" class="p-4 bg-gray-800 rounded-lg shadow-inner">
+            <h2 class="text-xl font-bold mb-2 text-yellow-300">🎮 게임 설명 및 조작법</h2>
+            <div class="text-sm space-y-2 text-gray-200">
+                <p><strong>1. 게임 목표:</strong> 다른 플레이어(컴퓨터)보다 먼저 자신의 모든 카드를 소진시키세요.</p>
+                <p><strong>2. 게임 진행:</strong> 버리는 카드와 **색깔** 또는 **숫자/기호**가 일치하는 카드 1장을 낼 수 있습니다. 낼 카드가 없으면 더미에서 1장을 가져와야 합니다. </p>
+                <p><strong>3. "원카드!":</strong> 손에 카드가 **1장만** 남았을 때, 카드를 내기 전에 "원카드" 버튼을 클릭해야 합니다. 잊으면 페널티로 2장을 가져옵니다.</p>
+                <p><strong>4. 특수 카드:</strong>
+                    <span class="text-red-400">Skip</span>(턴 넘기기), <span class="text-green-400">Reverse</span>(턴 넘기기, 2인 게임), <span class="text-blue-400">+2</span>(2장 먹고 쉬기), <span class="text-purple-400">Wild</span>(색깔 바꾸기), <span class="text-purple-400">Wild +4</span>(4장 먹고 쉬기 + 색깔 바꾸기)
+                </p>
+                <p class="mt-3 text-lg font-extrabold text-white">
+                    R키를 누르면 재대결을 한다. 그리고 T키를 누르면 첫번째 창으로 돌아간다.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // =================================================================
+        // p5.js (SKETCH.JS) CODE START
+        // =================================================================
+        let canvasWidth = 960;
+        let canvasHeight = 600;
+        let gameState = 'TITLE'; // TITLE, PLAYING, GAME_OVER, CHOOSING_COLOR
+        
+        let deck;
+        let discardPile;
+        let userHand;
+        let cpuHand;
+        
+        let currentPlayer; // 'USER' or 'CPU'
+        let currentCard;
+        let currentColor;
+        let penaltyDrawCount = 0; // +2, +4 누적
+        
+        const CARD_W = 70;
+        const CARD_H = 100;
+        const COLORS = ['RED', 'YELLOW', 'GREEN', 'BLUE'];
+        const VALUES = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'SKIP', 'REVERSE', 'DRAW_TWO'];
+        
+        let userSaidUno = false;
+        let cpuSaidUno = false;
+        let turnMessage = "";
+        let choiceColor = null; // 선택된 색상 (Wild 카드 사용 시)
+        
+        // 버튼 객체
+        let unoButton;
+        let colorButtons = [];
+
+        // 카드 클래스 정의
+        class Card {
+            constructor(color, value) {
+                this.color = color; // 'RED', 'YELLOW', 'GREEN', 'BLUE', 'WILD'
+                this.value = value; // '0'-'9', 'SKIP', 'REVERSE', 'DRAW_TWO', 'WILD', 'WILD_DRAW_FOUR'
+            }
+
+            isSpecial() {
+                return this.value === 'SKIP' || this.value === 'REVERSE' || this.value === 'DRAW_TWO' || 
+                       this.value === 'WILD' || this.value === 'WILD_DRAW_FOUR';
+            }
+
+            // 카드의 표시 텍스트 반환
+            getDisplayText() {
+                switch (this.value) {
+                    case 'SKIP': return 'SKIP';
+                    case 'REVERSE': return 'REV';
+                    case 'DRAW_TWO': return '+2';
+                    case 'WILD': return 'WILD';
+                    case 'WILD_DRAW_FOUR': return '+4';
+                    default: return this.value;
+                }
+            }
+        }
+
+        // p5.js setup 함수
+        function setup() {
+            let canvas = createCanvas(canvasWidth, canvasHeight);
+            canvas.parent('game-canvas');
+            
+            // UNO 버튼 초기화
+            unoButton = createButton('원카드!');
+            unoButton.mousePressed(sayUno);
+            unoButton.style('font-family', 'Jua');
+            unoButton.style('background-color', '#ffcc00');
+            unoButton.style('color', '#1a437a');
+            unoButton.style('border-radius', '8px');
+            unoButton.style('padding', '10px 20px');
+            unoButton.style('font-size', '18px');
+            unoButton.style('font-weight', 'bold');
+            unoButton.style('cursor', 'pointer');
+            unoButton.hide(); // 초기에는 숨김
+
+            // 색상 선택 버튼 초기화
+            const colors = { 'RED': '#d9534f', 'YELLOW': '#f0ad4e', 'GREEN': '#5cb85c', 'BLUE': '#428bca' };
+            Object.keys(colors).forEach((color, index) => {
+                let btn = createButton(color.substring(0, 1));
+                btn.style('background-color', colors[color]);
+                btn.style('color', 'white');
+                btn.style('border-radius', '8px');
+                btn.style('padding', '10px 15px');
+                btn.style('font-size', '16px');
+                btn.style('font-weight', 'bold');
+                btn.style('cursor', 'pointer');
+                btn.mousePressed(() => { chooseColor(color); });
+                btn.hide();
+                colorButtons.push({ element: btn, color: color });
+            });
+            
+            // 캔버스 크기 조정 (반응형 대응)
+            windowResized();
+        }
+
+        // 윈도우 크기 변경 시 캔버스 크기 조정
+        function windowResized() {
+            const container = document.getElementById('game-canvas');
+            const newWidth = container.offsetWidth;
+            const newHeight = newWidth * (600 / 960); // 16:10 비율 유지
+            resizeCanvas(newWidth, newHeight);
+            canvasWidth = newWidth;
+            canvasHeight = newHeight;
+            
+            // 버튼 위치 재조정
+            if (gameState === 'PLAYING') {
+                positionButtons();
+            } else if (gameState === 'CHOOSING_COLOR') {
+                positionColorButtons();
+            }
+        }
+
+        function positionButtons() {
+            // UNO 버튼 위치: 사용자 패 중앙 하단
+            unoButton.position(
+                width / 2 - unoButton.width / 2,
+                height - 10
+            );
+        }
+
+        function positionColorButtons() {
+             // 색상 버튼 위치: 화면 중앙 하단에 가로로 배열
+            const buttonY = height / 2 + CARD_H / 2 + 10;
+            const totalWidth = colorButtons.length * 80; // 가정: 버튼당 80px
+            let startX = width / 2 - totalWidth / 2;
+
+            colorButtons.forEach((btnObj, index) => {
+                btnObj.element.position(startX + index * 80, buttonY);
+            });
+        }
+
+        // 게임 초기화
+        function initGame() {
+            deck = [];
+            discardPile = [];
+            userHand = [];
+            cpuHand = [];
+            penaltyDrawCount = 0;
+            userSaidUno = false;
+            cpuSaidUno = false;
+            turnMessage = "";
+            choiceColor = null;
+            
+            // 덱 생성 및 셔플
+            createDeck();
+            shuffleDeck(deck);
+            
+            // 카드 분배 (7장씩)
+            for (let i = 0; i < 7; i++) {
+                userHand.push(deck.pop());
+                cpuHand.push(deck.pop());
+            }
+
+            // 시작 카드
+            let startCard;
+            do {
+                startCard = deck.pop();
+                if (startCard.color === 'WILD') { // 시작 카드가 와일드면 다시 넣고 셔플 후 뽑기
+                    deck.unshift(startCard); 
+                    shuffleDeck(deck);
+                }
+            } while (startCard.color === 'WILD');
+            
+            discardPile.push(startCard);
+            currentCard = startCard;
+            currentColor = startCard.color;
+
+            // 누가 먼저 시작할지 결정
+            currentPlayer = 'USER'; // 사용자가 먼저 시작
+            
+            // 특수 카드 처리 (시작 카드가 특수 카드인 경우)
+            if (currentCard.isSpecial()) {
+                handleSpecialCard(currentCard, false); // 시작 카드는 패널티 없이 효과만 적용
+            }
+
+            // 버튼 표시
+            unoButton.show();
+            positionButtons();
+            colorButtons.forEach(btn => btn.element.hide()); // 색상 버튼은 숨김
+
+            gameState = 'PLAYING';
+            loop(); // 게임 시작
+        }
+
+        // 덱 생성 함수 (56장, 0~9 한 장씩, 특수 카드 한 장씩, 와일드 4장씩)
+        function createDeck() {
+            // 일반 숫자 카드 (0 한 장, 1-9 한 장씩)
+            for (let color of COLORS) {
+                deck.push(new Card(color, '0'));
+                for (let i = 1; i <= 9; i++) {
+                    deck.push(new Card(color, String(i)));
+                }
+                // 특수 카드 (SKIP, REVERSE, DRAW_TWO 한 장씩)
+                deck.push(new Card(color, 'SKIP'));
+                deck.push(new Card(color, 'REVERSE'));
+                deck.push(new Card(color, 'DRAW_TWO'));
+            }
+
+            // 와일드 카드 (4장씩)
+            for (let i = 0; i < 4; i++) {
+                deck.push(new Card('WILD', 'WILD'));
+                deck.push(new Card('WILD', 'WILD_DRAW_FOUR'));
+            }
+        }
+
+        // 덱 셔플 함수
+        function shuffleDeck(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = floor(random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+        }
+        
+        // 카드 드로우 함수
+        function drawCardFromDeck(hand, count = 1) {
+            for (let i = 0; i < count; i++) {
+                if (deck.length === 0) {
+                    // 덱이 비면, 버리는 카드 더미를 셔플하여 새 덱으로 만듦 (맨 위 카드 제외)
+                    let newDeck = discardPile.splice(0, discardPile.length - 1);
+                    shuffleDeck(newDeck);
+                    deck = newDeck;
+                }
+                if (deck.length > 0) {
+                    hand.push(deck.pop());
+                } else {
+                    // 덱과 버리는 카드 더미가 모두 빌 경우 (매우 드물지만 대비)
+                    turnMessage = "카드가 모두 소진되었습니다! 게임이 종료됩니다.";
+                    gameState = 'GAME_OVER';
+                    return;
+                }
+            }
+        }
+
+        // 카드를 낼 수 있는지 확인
+        function canPlayCard(card) {
+            // Wild 카드는 언제든 낼 수 있음
+            if (card.color === 'WILD') {
+                return true;
+            }
+            // 색상 또는 숫자/기호가 일치하면 낼 수 있음
+            return card.color === currentColor || card.value === currentCard.value || penaltyDrawCount > 0;
+        }
+
+        // 카드 플레이 처리
+        function playCard(card, hand) {
+            // 낼 수 없는 카드이거나, Wild 카드를 내야 하지만 색상 선택 중이 아닐 때 방지
+            if (!canPlayCard(card) && penaltyDrawCount === 0) return false;
+            
+            // 원카드 체크
+            if (hand.length === 2 && !userSaidUno && currentPlayer === 'USER') {
+                // 원카드 외치기를 잊었을 때 (손에 1장만 남을 예정)
+                turnMessage = "원카드 외치기 실패! 페널티 2장!";
+                drawCardFromDeck(hand, 2);
+                userSaidUno = false; // 다시 리셋
+            } else if (hand.length === 2 && !cpuSaidUno && currentPlayer === 'CPU') {
+                 // CPU 원카드 외치기 (CPU는 90% 확률로 성공)
+                 if (random() > 0.1) {
+                    cpuSaidUno = true;
+                 } else {
+                    turnMessage = "CPU 원카드 외치기 실패! 페널티 2장!";
+                    drawCardFromDeck(hand, 2);
+                    cpuSaidUno = false; // 다시 리셋
+                 }
+            }
+
+
+            // Wild +4는 특수하게 처리 (패널티 누적 상태에서는 못 냄)
+            if (penaltyDrawCount > 0 && card.value !== 'DRAW_TWO' && card.value !== 'WILD_DRAW_FOUR') {
+                 // 드로우 카드로 방어할 수 없는 상황
+                 if (currentCard.value === 'DRAW_TWO' && card.value !== 'DRAW_TWO') return false;
+                 if (currentCard.value === 'WILD_DRAW_FOUR' && card.value !== 'WILD_DRAW_FOUR') return false;
+            }
+
+            // 손에서 카드 제거
+            const index = hand.indexOf(card);
+            if (index > -1) {
+                hand.splice(index, 1);
+            }
+            
+            // 버리는 더미에 추가
+            discardPile.push(card);
+            currentCard = card;
+            
+            // 색상 업데이트 (Wild 카드가 아니면)
+            if (card.color !== 'WILD') {
+                currentColor = card.color;
+                turnMessage = `${card.color} 색깔로 변경되었습니다.`;
+            } else {
+                turnMessage = "와일드 카드 사용! 색깔을 선택하세요.";
+            }
+
+            // 승리 체크
+            if (hand.length === 0) {
+                if (currentPlayer === 'USER') {
+                    gameState = 'GAME_OVER_WIN';
+                } else {
+                    gameState = 'GAME_OVER_LOSE';
+                }
+                unoButton.hide();
+                colorButtons.forEach(btn => btn.element.hide());
+                noLoop();
+                return true;
+            }
+
+            // Wild 카드 처리: 색상 선택
+            if (card.value === 'WILD' || card.value === 'WILD_DRAW_FOUR') {
+                gameState = 'CHOOSING_COLOR';
+                if (currentPlayer === 'USER') {
+                    // 사용자에게 버튼 표시
+                    positionColorButtons();
+                    colorButtons.forEach(btn => btn.element.show());
+                    unoButton.hide();
+                } else {
+                    // CPU가 색상 선택
+                    cpuChooseColor();
+                    // 색상 선택 후, 특수 카드 효과 처리
+                    handleSpecialCard(card, true);
+                    nextTurn();
+                }
+                return true;
+            } 
+
+            // 일반 및 기타 특수 카드 처리 (Wild 카드는 이미 위에서 처리됨)
+            handleSpecialCard(card, true);
+
+            // 턴 넘기기
+            if (gameState !== 'CHOOSING_COLOR') {
+                nextTurn();
+            }
+            return true;
+        }
+
+        // 특수 카드 효과 처리
+        function handleSpecialCard(card, isPlayed) {
+            // 패널티 누적 체크
+            if (card.value === 'DRAW_TWO') {
+                penaltyDrawCount += 2;
+                turnMessage = `+2 카드! 다음 플레이어는 ${penaltyDrawCount}장 드로우 및 턴 스킵!`;
+                return;
+            } else if (card.value === 'WILD_DRAW_FOUR') {
+                penaltyDrawCount += 4;
+                turnMessage = `Wild +4 카드! 다음 플레이어는 ${penaltyDrawCount}장 드로우 및 턴 스킵!`;
+                return;
+            }
+
+            // 패널티 카드가 아닐 경우 턴 스킵 처리
+            if (isPlayed) {
+                 if (card.value === 'SKIP' || card.value === 'REVERSE') {
+                    turnMessage = card.value === 'SKIP' ? "SKIP! 다음 턴 건너뛰기!" : "REVERSE! 턴 방향 전환 (2인 게임에서는 SKIP과 동일)!";
+                    // 2인 게임이므로 다음 턴을 한 번 더 넘김 (즉, 연속으로 현재 플레이어 턴이 됨)
+                    currentPlayer = currentPlayer === 'USER' ? 'CPU' : 'USER'; // 턴을 상대방으로 바꾼 후
+                    // nextTurn()에서 다시 현재 플레이어의 턴으로 돌아옴 (SKIP 효과)
+                }
+            }
+        }
+
+        // 턴 넘기기
+        function nextTurn() {
+            // 원카드 플래그 초기화
+            if (currentPlayer === 'USER') userSaidUno = false;
+            if (currentPlayer === 'CPU') cpuSaidUno = false;
+
+            // 다음 플레이어 설정
+            currentPlayer = currentPlayer === 'USER' ? 'CPU' : 'USER';
+            
+            // 턴이 넘어갔음을 알림
+            turnMessage = `현재 턴: ${currentPlayer === 'USER' ? '사용자' : '컴퓨터'}`;
+
+            // 다음 플레이어가 CPU이고 게임 진행 중이면 CPU 턴 실행
+            if (currentPlayer === 'CPU' && gameState === 'PLAYING') {
+                setTimeout(cpuTurn, 1000); // 1초 지연 후 CPU 턴 실행
+            }
+        }
+
+        // CPU 턴 로직
+        function cpuTurn() {
+            if (gameState !== 'PLAYING' || currentPlayer !== 'CPU') return;
+            
+            // 1. 패널티 체크
+            if (penaltyDrawCount > 0) {
+                 // +2/+4 카드로 방어할 수 있는지 확인
+                let canDefend = cpuHand.find(c => c.value === 'DRAW_TWO' || c.value === 'WILD_DRAW_FOUR');
+                
+                if (canDefend) {
+                    // 방어 가능하면 플레이
+                    playCard(canDefend, cpuHand);
+                } else {
+                    // 방어 불가능하면 패널티 드로우 및 턴 스킵
+                    drawCardFromDeck(cpuHand, penaltyDrawCount);
+                    turnMessage = `CPU가 패널티 ${penaltyDrawCount}장을 드로우하고 턴을 쉽니다.`;
+                    penaltyDrawCount = 0; // 패널티 초기화
+                    nextTurn(); // 다음 턴으로 넘기기
+                }
+                return;
+            }
+            
+            // 2. 낼 수 있는 카드 찾기
+            let playableCards = cpuHand.filter(canPlayCard);
+            
+            if (playableCards.length > 0) {
+                // 3. AI 전략: 가장 먼저 매칭되는 일반 카드를 냄 (간단한 AI)
+                let cardToPlay = playableCards.find(c => c.color !== 'WILD');
+                
+                // Wild 카드를 내는 경우 (다른 낼 카드가 없고, 손에 카드가 많을 경우)
+                if (!cardToPlay && cpuHand.length > 2) {
+                    cardToPlay = playableCards.find(c => c.value === 'WILD_DRAW_FOUR') || playableCards.find(c => c.value === 'WILD');
+                } else if (!cardToPlay) {
+                    // 손에 카드가 1-2장 남았을 경우, Wild를 아끼기 위해 드로우 선택 가능
+                    cardToPlay = playableCards[0]; 
+                }
+                
+                if (cardToPlay) {
+                    playCard(cardToPlay, cpuHand);
+                } else {
+                    // Wild 카드만 남았는데, 굳이 내지 않고 드로우를 선택할 수 있음 (선택 사항, 여기서는 그냥 플레이)
+                    playCard(playableCards[0], cpuHand);
+                }
+
+            } else {
+                // 4. 낼 수 있는 카드가 없으면 드로우
+                drawCardFromDeck(cpuHand);
+                let drawnCard = cpuHand[cpuHand.length - 1];
+                
+                if (canPlayCard(drawnCard)) {
+                    // 드로우한 카드를 바로 낼 수 있다면 플레이
+                    setTimeout(() => {
+                        playCard(drawnCard, cpuHand);
+                    }, 500); // 드로우 후 잠시 대기
+                } else {
+                    // 낼 수 없으면 턴 종료
+                    turnMessage = "CPU는 낼 카드가 없어 드로우하고 턴을 마칩니다.";
+                    nextTurn();
+                }
+            }
+        }
+
+        // CPU가 Wild 카드 사용 시 색상 선택
+        function cpuChooseColor() {
+            // CPU 손에서 가장 많은 색깔을 찾음
+            let colorCounts = { 'RED': 0, 'YELLOW': 0, 'GREEN': 0, 'BLUE': 0 };
+            cpuHand.forEach(card => {
+                if (card.color !== 'WILD') {
+                    colorCounts[card.color]++;
+                }
+            });
+            
+            let bestColor = 'RED'; // 기본값
+            let maxCount = -1;
+            
+            for (let color in colorCounts) {
+                if (colorCounts[color] > maxCount) {
+                    maxCount = colorCounts[color];
+                    bestColor = color;
+                }
+            }
+            
+            // 선택된 색상 저장
+            currentColor = bestColor;
+            turnMessage = `CPU가 색깔을 ${bestColor}로 지정했습니다.`;
+            gameState = 'PLAYING';
+        }
+
+        // 사용자 '원카드!' 외치기
+        function sayUno() {
+            if (currentPlayer === 'USER' && userHand.length === 2 && gameState === 'PLAYING') {
+                userSaidUno = true;
+                turnMessage = "사용자가 '원카드!'를 외쳤습니다. 성공!";
+            } else {
+                turnMessage = "지금은 '원카드!'를 외칠 수 없습니다.";
+            }
+        }
+
+        // 사용자 색상 선택
+        function chooseColor(color) {
+            if (gameState === 'CHOOSING_COLOR' && currentPlayer === 'USER') {
+                currentColor = color;
+                turnMessage = `사용자가 색깔을 ${color}로 지정했습니다.`;
+                
+                // 특수 카드 효과 처리 (색상 지정 후)
+                handleSpecialCard(currentCard, true);
+
+                // 색상 선택 버튼 숨기기
+                colorButtons.forEach(btn => btn.element.hide());
+                unoButton.show();
+                positionButtons();
+
+                gameState = 'PLAYING';
+                nextTurn();
+            }
+        }
+
+
+        // p5.js draw 함수 (메인 루프)
+        function draw() {
+            background(30, 70, 120); // 배경색
+            
+            switch (gameState) {
+                case 'TITLE':
+                    drawTitleScreen();
+                    break;
+                case 'PLAYING':
+                    drawGame();
+                    break;
+                case 'CHOOSING_COLOR':
+                    drawGame();
+                    drawColorChoiceOverlay();
+                    break;
+                case 'GAME_OVER_WIN':
+                    drawGameOverScreen("승리!", color(255, 204, 0));
+                    break;
+                case 'GAME_OVER_LOSE':
+                    drawGameOverScreen("패배...", color(100, 100, 100));
+                    break;
+            }
+        }
+
+        // 타이틀 화면 그리기
+        function drawTitleScreen() {
+            textSize(64);
+            textAlign(CENTER, CENTER);
+            fill(255, 204, 0);
+            text("심심풀이소 원카드", width / 2, height / 2 - 80);
+            
+            textSize(32);
+            fill(255);
+            text("화면을 클릭하여 시작하세요!", width / 2, height / 2 + 20);
+
+            textSize(18);
+            fill(180);
+            text("R키: 재대결 | T키: 타이틀로 돌아가기", width / 2, height - 30);
+            
+            // 버튼 숨김
+            unoButton.hide();
+            colorButtons.forEach(btn => btn.element.hide());
+        }
+
+        // 게임 화면 그리기
+        function drawGame() {
+            // 중앙 카드 더미 그리기
+            drawPiles();
+
+            // CPU 패 그리기 (윗쪽)
+            drawHand(cpuHand, width / 2, 50, false);
+            
+            // 사용자 패 그리기 (아랫쪽)
+            drawHand(userHand, width / 2, height - 50, true);
+            
+            // 현재 턴 및 메시지 표시
+            drawTurnInfo();
+            
+            // 원카드 체크
+            drawUnoWarning();
+        }
+
+        // 드로우/버리는 더미 그리기
+        function drawPiles() {
+            const centerX = width / 2;
+            const centerY = height / 2;
+            
+            // 드로우 더미 (뒷면)
+            if (deck.length > 0) {
+                drawCardBack(centerX - CARD_W / 2 - 80, centerY, '덱 (' + deck.length + '장)');
+            } else {
+                drawEmptyPile(centerX - CARD_W / 2 - 80, centerY, '덱 (0장)');
+            }
+
+            // 버리는 더미 (앞면)
+            if (discardPile.length > 0) {
+                drawCard(currentCard, centerX + CARD_W / 2 + 80, centerY, 0);
+            }
+            
+            // 현재 활성 색상 표시
+            drawCurrentColorIndicator(centerX, centerY);
+            
+            // 패널티 누적 표시
+            if (penaltyDrawCount > 0) {
+                fill(255, 0, 0);
+                textSize(36);
+                textAlign(CENTER, CENTER);
+                text(`+${penaltyDrawCount} 누적!`, centerX, centerY + CARD_H / 2 + 50);
+            }
+        }
+
+        // 현재 활성 색상 표시
+        function drawCurrentColorIndicator(x, y) {
+            let col;
+            switch (currentColor) {
+                case 'RED': col = color(200, 0, 0); break;
+                case 'YELLOW': col = color(255, 200, 0); break;
+                case 'GREEN': col = color(0, 150, 0); break;
+                case 'BLUE': col = color(0, 100, 200); break;
+                default: col = color(50); break; // 와일드 시
+            }
+            
+            fill(col);
+            noStroke();
+            ellipse(x, y - 100, 40, 40);
+            fill(255);
+            textSize(14);
+            text("활성 색상", x, y - 100);
+        }
+
+        // 빈 더미 그리기
+        function drawEmptyPile(x, y, label) {
+            rectMode(CENTER);
+            fill(50);
+            stroke(150);
+            rect(x, y, CARD_W, CARD_H, 8);
+            fill(255);
+            textSize(12);
+            textAlign(CENTER, CENTER);
+            text(label, x, y);
+        }
+
+        // 카드 뒷면 그리기
+        function drawCardBack(x, y, label) {
+            rectMode(CENTER);
+            fill(200, 0, 0); // 빨간색
+            stroke(255, 200, 0);
+            strokeWeight(3);
+            rect(x, y, CARD_W, CARD_H, 8);
+            fill(255, 200, 0);
+            textSize(16);
+            textAlign(CENTER, CENTER);
+            text(label, x, y - CARD_H/4);
+            textSize(24);
+            text("UNO", x, y + CARD_H/4);
+            noStroke();
+        }
+
+        // 카드 앞면 그리기
+        function drawCard(card, x, y, rotation) {
+            push();
+            translate(x, y);
+            rotate(rotation);
+            rectMode(CENTER);
+            
+            // 색상 설정
+            let cardColor;
+            switch (card.color) {
+                case 'RED': cardColor = color(200, 0, 0); break;
+                case 'YELLOW': cardColor = color(255, 200, 0); break;
+                case 'GREEN': cardColor = color(0, 150, 0); break;
+                case 'BLUE': cardColor = color(0, 100, 200); break;
+                case 'WILD': cardColor = color(0); break; // 검은색
+                default: cardColor = color(255);
+            }
+
+            // 카드 배경
+            fill(255);
+            stroke(cardColor);
+            strokeWeight(4);
+            rect(0, 0, CARD_W, CARD_H, 8);
+            
+            // 중앙 컬러 영역
+            fill(cardColor);
+            ellipse(0, 0, CARD_W * 0.7, CARD_H * 0.7);
+
+            // 카드 값
+            let textColor = card.color === 'WILD' ? color(255) : color(0);
+            
+            if (card.color === 'WILD') {
+                textColor = color(255);
+                fill(0);
+                rect(0, 0, CARD_W * 0.7, CARD_H * 0.7, 8);
+            } else {
+                 textColor = color(255);
+            }
+
+            // 카드 값
+            textSize(card.isSpecial() ? 20 : 36);
+            fill(textColor);
+            textAlign(CENTER, CENTER);
+            text(card.getDisplayText(), 0, 0);
+
+            // 좌상단/우하단 텍스트
+            textSize(14);
+            textAlign(LEFT, TOP);
+            fill(cardColor);
+            text(card.getDisplayText(), -CARD_W / 2 + 5, -CARD_H / 2 + 5);
+
+            textAlign(RIGHT, BOTTOM);
+            fill(cardColor);
+            text(card.getDisplayText(), CARD_W / 2 - 5, CARD_H / 2 - 5);
+            
+            pop();
+        }
+
+        // 핸드 그리기
+        function drawHand(hand, centerX, centerY, isUser) {
+            const numCards = hand.length;
+            const maxHandWidth = width * 0.9;
+            const totalCardsWidth = numCards * (CARD_W + 10);
+            
+            let gap = CARD_W / 2.5; // 카드가 겹치는 정도
+            if (totalCardsWidth > maxHandWidth) {
+                gap = (maxHandWidth - CARD_W) / (numCards - 1);
+                if (gap > CARD_W) gap = CARD_W; // 최소한 겹치지 않게는 함
+            } else {
+                 gap = CARD_W + 10;
+            }
+            
+            const startX = centerX - (numCards - 1) * gap / 2;
+            
+            for (let i = 0; i < numCards; i++) {
+                const x = startX + i * gap;
+                const y = centerY;
+
+                // 마우스 오버 효과 (사용자 카드에만)
+                let yOffset = 0;
+                let scaleFactor = 1;
+                if (isUser) {
+                    // 카드의 바운딩 박스 계산
+                    const isOver = mouseX > x - CARD_W / 2 && mouseX < x + CARD_W / 2 &&
+                                   mouseY > y - CARD_H / 2 && mouseY < y + CARD_H / 2;
+                    
+                    if (isOver) {
+                        yOffset = -15; // 살짝 위로 띄움
+                        scaleFactor = 1.05;
+                    }
+                    
+                    push();
+                    translate(x, y + yOffset);
+                    scale(scaleFactor);
+                    drawCard(hand[i], 0, 0, 0);
+                    pop();
+                } else {
+                    // CPU 카드는 뒷면
+                    drawCardBack(x, y, `${hand.length}장`);
+                }
+
+                // 카드 개수 표시 (CPU)
+                if (!isUser) {
+                    fill(255);
+                    textSize(18);
+                    textAlign(CENTER, CENTER);
+                    text(`컴퓨터 (${hand.length}장)`, centerX, centerY - CARD_H / 2 - 20);
+                } else {
+                    fill(255);
+                    textSize(18);
+                    textAlign(CENTER, CENTER);
+                    text(`나 (${hand.length}장)`, centerX, centerY + CARD_H / 2 + 20);
+                }
+            }
+        }
+
+        // 턴 정보 및 메시지 표시
+        function drawTurnInfo() {
+            textSize(20);
+            textAlign(CENTER, TOP);
+            fill(255);
+            text(turnMessage, width / 2, height / 2 - 150);
+            
+            textSize(28);
+            const turnText = currentPlayer === 'USER' ? "➡️ 사용자 턴" : "컴퓨터 턴 ⬅️";
+            fill(currentPlayer === 'USER' ? color(0, 255, 0) : color(255, 0, 255));
+            text(turnText, width / 2, height / 2 - 190);
+        }
+
+        // 원카드 경고 표시
+        function drawUnoWarning() {
+            if (userHand.length === 1) {
+                fill(255, 204, 0);
+                textSize(30);
+                textAlign(CENTER, CENTER);
+                text("📣 원카드를 외치세요!", width / 2, height - 60);
+            }
+            if (userHand.length === 1 && !userSaidUno) {
+                // 원카드 버튼을 다시 상단으로
+                unoButton.position(width / 2 - unoButton.width / 2, height - 30);
+                unoButton.show();
+            }
+        }
+        
+        // 색상 선택 오버레이
+        function drawColorChoiceOverlay() {
+            // 어두운 배경 오버레이
+            fill(0, 0, 0, 150);
+            rect(0, 0, width, height);
+
+            // 메시지
+            fill(255, 204, 0);
+            textSize(40);
+            textAlign(CENTER, CENTER);
+            text("색깔을 선택하세요!", width / 2, height / 2 - 50);
+        }
+
+
+        // 게임 오버 화면 그리기
+        function drawGameOverScreen(textResult, textColor) {
+            // 버튼 숨김
+            unoButton.hide();
+            colorButtons.forEach(btn => btn.element.hide());
+
+            fill(textColor);
+            textSize(120);
+            textAlign(CENTER, CENTER);
+            text(textResult, width / 2, height / 2 - 50);
+
+            textSize(24);
+            fill(255);
+            text("R키를 눌러 재대결, T키를 눌러 타이틀로 돌아갑니다.", width / 2, height / 2 + 50);
+        }
+
+
+        // =================================================================
+        // 입력 처리
+        // =================================================================
+
+        // 마우스 클릭 처리
+        function mousePressed() {
+            if (gameState === 'TITLE') {
+                initGame();
+                return;
+            }
+            
+            // 드로우 더미 클릭
+            const deckX = width / 2 - CARD_W / 2 - 80;
+            const deckY = height / 2;
+            const deckClicked = mouseX > deckX - CARD_W / 2 && mouseX < deckX + CARD_W / 2 &&
+                                mouseY > deckY - CARD_H / 2 && mouseY < deckY + CARD_H / 2;
+            
+            if (deckClicked && currentPlayer === 'USER' && gameState === 'PLAYING') {
+                if (penaltyDrawCount > 0) {
+                    // 패널티 드로우 처리
+                    drawCardFromDeck(userHand, penaltyDrawCount);
+                    turnMessage = `패널티 ${penaltyDrawCount}장을 드로우하고 턴을 쉽니다.`;
+                    penaltyDrawCount = 0; // 패널티 초기화
+                    nextTurn();
+                } else {
+                    // 일반 드로우
+                    drawCardFromDeck(userHand);
+                    const drawnCard = userHand[userHand.length - 1];
+                    
+                    if (canPlayCard(drawnCard)) {
+                        // 드로우한 카드를 낼 수 있는 경우: 바로 플레이
+                        // 사용자는 직접 클릭해서 내야 하므로, 낼 수 있는 상태로 유지
+                        turnMessage = "카드를 드로우했습니다. 새로 드로우한 카드를 낼 수 있습니다.";
+                    } else {
+                        // 낼 수 없는 경우: 턴 종료
+                        turnMessage = "카드를 드로우했으나 낼 수 없어 턴을 마칩니다.";
+                        nextTurn();
+                    }
+                }
+                return;
+            }
+
+
+            // 사용자 카드 클릭 처리
+            if (currentPlayer === 'USER' && gameState === 'PLAYING') {
+                const numCards = userHand.length;
+                const centerX = width / 2;
+                const centerY = height - 50;
+                const maxHandWidth = width * 0.9;
+                
+                let gap = CARD_W / 2.5;
+                const totalCardsWidth = numCards * (CARD_W + 10);
+                if (totalCardsWidth > maxHandWidth) {
+                    gap = (maxHandWidth - CARD_W) / (numCards - 1);
+                    if (gap > CARD_W) gap = CARD_W;
+                } else {
+                     gap = CARD_W + 10;
+                }
+                const startX = centerX - (numCards - 1) * gap / 2;
+
+                for (let i = 0; i < numCards; i++) {
+                    const x = startX + i * gap;
+                    const y = centerY;
+                    
+                    // 카드의 바운딩 박스 (클릭 영역)
+                    const isOver = mouseX > x - CARD_W / 2 && mouseX < x + CARD_W / 2 &&
+                                   mouseY > y - CARD_H / 2 && mouseY < y + CARD_H / 2;
+
+                    if (isOver) {
+                        const cardToPlay = userHand[i];
+
+                        // 와일드 카드 +4의 경우, 현재 카드가 +2/+4일 때만 낼 수 있도록 제한 (규칙에 따라)
+                        if (penaltyDrawCount > 0) {
+                            if (currentCard.value === 'DRAW_TWO' && cardToPlay.value !== 'DRAW_TWO') {
+                                turnMessage = "+2 위에는 +2만 낼 수 있습니다. 드로우하세요.";
+                                return;
+                            }
+                            if (currentCard.value === 'WILD_DRAW_FOUR' && cardToPlay.value !== 'WILD_DRAW_FOUR') {
+                                turnMessage = "+4 위에는 +4만 낼 수 있습니다. 드로우하세요.";
+                                return;
+                            }
+                        }
+
+                        if (playCard(cardToPlay, userHand)) {
+                            // 카드 플레이 성공
+                            return;
+                        } else {
+                            // 플레이 실패
+                            turnMessage = "색깔이나 숫자/기호가 일치하지 않습니다. 혹은 +2/+4 방어가 불가능합니다.";
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 키보드 입력 처리
+        function keyPressed() {
+            if (key === 'r' || key === 'R') {
+                initGame();
+                if (gameState === 'GAME_OVER_WIN' || gameState === 'GAME_OVER_LOSE') {
+                    loop();
+                }
+            } else if (key === 't' || key === 'T') {
+                gameState = 'TITLE';
+                turnMessage = "";
+                unoButton.hide();
+                colorButtons.forEach(btn => btn.element.hide());
+                loop();
+            }
+        }
+
+        // p5.js setup/draw 외의 함수들을 전역으로 등록 (p5 환경에서는 필요 없음, HTML 파일 내부에 작성)
+        window.setup = setup;
+        window.draw = draw;
+        window.mousePressed = mousePressed;
+        window.keyPressed = keyPressed;
+        window.windowResized = windowResized;
+
+    </script>
+</body>
+</html>
